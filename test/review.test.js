@@ -29,9 +29,9 @@ function setup(services = {}) {
     if (receipt.kind !== 'success') return { status: 400, error: receipt.text }
     assert.equal(route.auth, 'required')
     let status, body
-    await route.handler({ method: 'POST', headers: { 'x-dsh-plugin-in': receipt.text.split('：')[1], 'sec-fetch-site': site } },
+    await route.handler({ method: 'POST', headers: { 'x-dsh-plugin-in': receipt.text.split('：')[1], ...(site !== null && { 'sec-fetch-site': site }) } },
       { writeHead: code => { status = code }, end: json => { body = JSON.parse(json) } },
-      { principal: { kind }, signal: new AbortController().signal })
+      kind === null ? undefined : { principal: { kind }, signal: new AbortController().signal })
     return { status, ...body }
   }
   const run = (agent, input) => redeem(issue(agent, input))
@@ -117,6 +117,18 @@ test('locators are bounded, normalized, and candidate cache evicts old records',
   assert.deepEqual(cache.find({ name: 'old' }), { name: 'old' })
 })
 
+test('without Fetch Metadata the owner and valid command receipt are still mandatory', async () => {
+  const { calls, issue, redeem } = setup()
+  const ticket = issue(source(), 'demo')
+  assert.equal((await redeem(ticket, null, null)).status, 403)
+  assert.equal((await redeem(ticket, 'guest', null)).status, 403)
+  assert.equal((await redeem({ kind: 'success', text: 'no ticket' }, 'owner', null)).status, 410)
+  assert.equal((await redeem(ticket, 'owner', 'same-site')).status, 403)
+  assert.deepEqual(calls, [])
+  assert.equal((await redeem(ticket, 'owner', null)).status, 200)
+  assert.equal((await redeem(ticket, 'owner', null)).status, 410)
+})
+
 test('only the submitting client redeems a valid command receipt and navigates after success', async () => {
   let listener, opened, plugin
   const src = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
@@ -124,6 +136,10 @@ test('only the submitting client redeems a valid command receipt and navigates a
   vm.runInNewContext(src, { window: { __ModuleLoader__: { load: module => { plugin = module.factory() } } },
     fetch: async (url, options) => {
       assert.equal(url, '/api/dsh-plugin-in/start')
+      assert.equal(options.method, 'POST')
+      assert.equal(options.mode, 'same-origin')
+      assert.equal(options.credentials, 'same-origin')
+      assert.equal(options.redirect, 'error')
       assert.equal(options.headers['X-DSH-Plugin-In'], valid)
       return { ok: true, json: async () => ({ sessionId: fresh }) }
     } })
