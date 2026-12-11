@@ -1,0 +1,3 @@
+- insert:
+    - id: plugin-in
+      name: dsh-plugin-in
